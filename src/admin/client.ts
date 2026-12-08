@@ -1,32 +1,8 @@
-import { initializeApp } from 'firebase/app';
-import { connectAuthEmulator, getAuth } from 'firebase/auth';
-import {
-  Timestamp,
-  collection,
-  connectFirestoreEmulator,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  getFirestore,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import { backendReady, firebaseConfig, statusId, useEmulator } from '../lib/backend';
-
-const app = backendReady ? initializeApp(firebaseConfig) : null;
-export const auth = app ? getAuth(app) : null;
-const db = app ? getFirestore(app) : null;
-
-if (useEmulator && auth && db) {
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-  connectFirestoreEmulator(db, '127.0.0.1', 8080);
-}
+/*
+ * The dashboard's connection to the fest server. Signing in sets a
+ * private session cookie; every call below sends it automatically.
+ */
+import { api } from '../lib/backend';
 
 export type Status = 'pending' | 'verified' | 'rejected';
 
@@ -47,105 +23,75 @@ export type Registration = {
   adminNote: string;
 };
 
-export type WishRow = { id: string; text: string; approved: boolean; createdAt: string };
-export type AdminRow = { email: string };
+export type WishRow = { id: number; text: string; approved: boolean; createdAt: string };
+export type AdminRow = { email: string; addedAt: string; active: boolean };
 
-const iso = (value: unknown) => (value instanceof Timestamp ? value.toDate().toISOString() : new Date(0).toISOString());
-const store = () => {
-  if (!db) throw new Error('not connected');
-  return db;
-};
-
-export async function isAdmin(email: string): Promise<boolean> {
-  try {
-    return (await getDoc(doc(store(), 'admins', email.toLowerCase()))).exists();
-  } catch {
-    return false;
+class ApiError extends Error {
+  constructor(
+    message: string,
+    public code: string,
+  ) {
+    super(message);
   }
 }
 
-export async function loadRegistrations(): Promise<Registration[]> {
-  const snap = await getDocs(query(collection(store(), 'registrations'), orderBy('createdAt', 'desc'), limit(3000)));
-  return snap.docs.map((d) => {
-    const x = d.data();
-    return {
-      code: d.id,
-      createdAt: iso(x.createdAt),
-      teamName: String(x.teamName ?? ''),
-      college: String(x.college ?? ''),
-      leaderName: String(x.leaderName ?? ''),
-      leaderEmail: String(x.leaderEmail ?? ''),
-      leaderPhone: String(x.leaderPhone ?? ''),
-      members: Array.isArray(x.members) ? x.members : [],
-      events: Array.isArray(x.events) ? x.events : [],
-      accommodation: x.accommodation === true,
-      paymentReference: String(x.paymentReference ?? ''),
-      message: String(x.message ?? ''),
-      status: (['pending', 'verified', 'rejected'].includes(x.status) ? x.status : 'pending') as Status,
-      adminNote: String(x.adminNote ?? ''),
-    };
-  });
+export const errorCode = (err: unknown) => (err instanceof ApiError ? err.code : 'network');
+
+async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  let result: { status: number; data: unknown };
+  try {
+    result = await api(path, init);
+  } catch {
+    throw new ApiError('The server could not be reached.', 'network');
+  }
+  const { status, data } = result;
+  if (status >= 200 && status < 300) return data as T;
+  const message = (data as { error?: string } | null)?.error ?? `Request failed (${status}).`;
+  const code = status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden' : status === 429 ? 'rate-limited' : status === 404 ? 'not-found' : `http-${status}`;
+  throw new ApiError(message, code);
 }
 
-export const errorCode = (err: unknown) => String((err as { code?: string })?.code ?? 'unknown').replace(/^firestore\//, '');
+/* ---- session ---- */
 
-/*
- * Saves the committee's decision on the registration itself, then
- * updates the small public record the team uses to check its status.
- * The second step is separate so that a problem there can never stop
- * a registration from being verified. Returns false if only the second
- * step failed.
- */
+export async function currentAdmin(): Promise<string | null> {
+  try {
+    return (await call<{ email: string }>('/admin/me')).email;
+  } catch (err) {
+    if (errorCode(err) === 'unauthenticated') return null;
+    throw err;
+  }
+}
+
+export const signIn = async (email: string, password: string) =>
+  (await call<{ email: string }>('/admin/login', { method: 'POST', body: { email, password } })).email;
+
+export const signOut = () => call('/admin/logout', { method: 'POST', body: {} });
+
+export const acceptInvite = async (token: string, password: string) =>
+  (await call<{ email: string }>('/admin/invite/accept', { method: 'POST', body: { token, password } })).email;
+
+/* ---- data ---- */
+
+export const loadRegistrations = async () => (await call<{ registrations: Registration[] }>('/admin/registrations')).registrations;
+
+/* Returns true once saved. */
 export async function reviewRegistration(row: Registration, patch: { status?: Status; adminNote?: string }): Promise<boolean> {
-  const update: Record<string, unknown> = {};
-  if (patch.adminNote !== undefined) update.adminNote = patch.adminNote;
-  if (patch.status) {
-    update.status = patch.status;
-    update.reviewedAt = patch.status === 'pending' ? null : serverTimestamp();
-  }
-  await updateDoc(doc(store(), 'registrations', row.code), update);
-  if (!patch.status) return true;
-  try {
-    await updateDoc(doc(store(), 'registrationStatus', statusId(row.code, row.leaderEmail)), { status: patch.status });
-    return true;
-  } catch {
-    return false;
-  }
+  await call(`/admin/registrations/${encodeURIComponent(row.code)}`, { method: 'PATCH', body: patch });
+  return true;
 }
 
-/* Makes sure the sign-in token carries the latest "email confirmed" flag. */
-export async function refreshToken(): Promise<void> {
-  try {
-    await auth?.currentUser?.getIdToken(true);
-  } catch {
-    /* offline: the existing token is used */
-  }
-}
+export const deleteRegistration = (row: Registration) =>
+  call(`/admin/registrations/${encodeURIComponent(row.code)}`, { method: 'DELETE' });
 
-export async function deleteRegistration(row: Registration): Promise<void> {
-  const batch = writeBatch(store());
-  batch.delete(doc(store(), 'registrations', row.code));
-  batch.delete(doc(store(), 'registrationStatus', statusId(row.code, row.leaderEmail)));
-  await batch.commit();
-}
+export const loadWishes = async () => (await call<{ wishes: WishRow[] }>('/admin/wishes')).wishes;
+export const setWishApproved = (id: number, approved: boolean) => call(`/admin/wishes/${id}`, { method: 'PATCH', body: { approved } });
+export const deleteWish = (id: number) => call(`/admin/wishes/${id}`, { method: 'DELETE' });
 
-export async function loadWishes(): Promise<WishRow[]> {
-  const snap = await getDocs(query(collection(store(), 'wishes'), limit(1000)));
-  return snap.docs
-    .map((d) => ({ id: d.id, text: String(d.data().text ?? ''), approved: d.data().approved === true, createdAt: iso(d.data().createdAt) }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-export const setWishApproved = (id: string, approved: boolean) => updateDoc(doc(store(), 'wishes', id), { approved });
-export const deleteWish = (id: string) => deleteDoc(doc(store(), 'wishes', id));
-
-export async function loadAdmins(): Promise<AdminRow[]> {
-  const snap = await getDocs(collection(store(), 'admins'));
-  return snap.docs.map((d) => ({ email: d.id })).sort((a, b) => a.email.localeCompare(b.email));
-}
-
-export const addAdmin = (email: string) => setDoc(doc(store(), 'admins', email), { addedAt: serverTimestamp() });
-export const removeAdmin = (email: string) => deleteDoc(doc(store(), 'admins', email));
+export const loadAdmins = async () => (await call<{ admins: AdminRow[] }>('/admin/admins')).admins;
+/* Adds the email to the admin list and returns a one-time invite link to pass on. */
+export const addAdmin = async (email: string) =>
+  (await call<{ email: string; inviteUrl: string }>('/admin/admins', { method: 'POST', body: { email } })).inviteUrl;
+export const removeAdmin = (email: string) => call(`/admin/admins/${encodeURIComponent(email)}`, { method: 'DELETE' });
 
 const cell = (value: unknown) => {
   let text = String(value ?? '');

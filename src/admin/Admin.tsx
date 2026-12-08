@@ -1,29 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendEmailVerification,
-  signInWithEmailAndPassword,
-  signOut,
-  type User,
-} from 'firebase/auth';
 import { events as festEvents, site } from '../data/site';
 import { Crescent } from '../components/Ornaments';
 import {
-  addAdmin as addAdminDoc,
-  auth,
+  acceptInvite,
+  addAdmin as addAdminRequest,
+  currentAdmin,
   deleteRegistration,
   deleteWish,
   download,
-  isAdmin,
+  errorCode,
   loadAdmins,
   loadRegistrations,
   loadWishes,
-  removeAdmin as removeAdminDoc,
-  refreshToken,
+  removeAdmin as removeAdminRequest,
   reviewRegistration,
-  errorCode,
   setWishApproved,
+  signIn,
+  signOut,
   toCsv,
   type AdminRow,
   type Registration,
@@ -37,8 +30,7 @@ const when = (iso: string) =>
 
 /* ------------------------------------------------------------------ sign in */
 
-function SignIn() {
-  const [mode, setMode] = useState<'in' | 'up'>('in');
+function SignIn({ onSignedIn }: { onSignedIn: (email: string) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,26 +38,12 @@ function SignIn() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!auth) return;
     setBusy(true);
     setNote('');
-    const address = email.trim().toLowerCase();
     try {
-      if (mode === 'in') {
-        await signInWithEmailAndPassword(auth, address, password);
-      } else if (password.length < 10) {
-        setNote('Choose a password of at least 10 characters.');
-      } else {
-        const created = await createUserWithEmailAndPassword(auth, address, password);
-        await sendEmailVerification(created.user);
-      }
+      onSignedIn(await signIn(email.trim().toLowerCase(), password));
     } catch (err) {
-      const code = (err as { code?: string }).code ?? '';
-      if (code.includes('email-already-in-use')) setNote('An account with that email already exists. Sign in instead.');
-      else if (code.includes('weak-password')) setNote('Choose a stronger password.');
-      else if (code.includes('too-many-requests')) setNote('Too many attempts. Please wait a few minutes.');
-      else if (code.includes('network')) setNote('The sign-in service could not be reached.');
-      else setNote(mode === 'in' ? 'That email and password do not match an account.' : 'The account could not be created.');
+      setNote(errorCode(err) === 'network' ? 'The server could not be reached.' : (err as Error).message);
     }
     setBusy(false);
   };
@@ -74,27 +52,59 @@ function SignIn() {
     <form className="adm-card adm-signin" onSubmit={submit}>
       <Crescent className="adm-signin__moon" />
       <h1>{site.name} Admin</h1>
-      <p>{mode === 'in' ? 'Sign in with your committee account.' : 'Create your account. Access is granted only to verified emails on the admin list.'}</p>
+      <p>Sign in with your committee account. New admins join through an invite link from an existing admin.</p>
       <label htmlFor="adm-email">Email</label>
       <input id="adm-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
       <label htmlFor="adm-password">Password</label>
-      <input
-        id="adm-password"
-        type="password"
-        required
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
-      />
+      <input id="adm-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
       <button type="submit" className="btn btn--primary" disabled={busy}>
-        {busy ? 'Please wait' : mode === 'in' ? 'Sign in' : 'Create account'}
+        {busy ? 'Please wait' : 'Sign in'}
       </button>
       <p className="adm-note" role="status">
         {note}
       </p>
-      <button type="button" className="adm-link" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setNote(''); }}>
-        {mode === 'in' ? 'First time here? Create an account' : 'Already have an account? Sign in'}
+    </form>
+  );
+}
+
+/* Opened from an invite link: the new admin chooses their password. */
+function AcceptInvite({ token, onSignedIn }: { token: string; onSignedIn: (email: string) => void }) {
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password.length < 10) return setNote('Choose a password of at least 10 characters.');
+    if (password !== again) return setNote('The two passwords do not match.');
+    setBusy(true);
+    setNote('');
+    try {
+      const email = await acceptInvite(token, password);
+      window.history.replaceState({}, '', '/admin');
+      onSignedIn(email);
+    } catch (err) {
+      setNote(errorCode(err) === 'network' ? 'The server could not be reached.' : (err as Error).message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <form className="adm-card adm-signin" onSubmit={submit}>
+      <Crescent className="adm-signin__moon" />
+      <h1>Welcome to {site.name} Admin</h1>
+      <p>Choose a password for your committee account. You will use it with your email to sign in.</p>
+      <label htmlFor="adm-new-password">New password (at least 10 characters)</label>
+      <input id="adm-new-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+      <label htmlFor="adm-new-password-2">Type it again</label>
+      <input id="adm-new-password-2" type="password" required value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" />
+      <button type="submit" className="btn btn--primary" disabled={busy}>
+        {busy ? 'Please wait' : 'Set password and sign in'}
       </button>
+      <p className="adm-note" role="status">
+        {note}
+      </p>
     </form>
   );
 }
@@ -207,7 +217,7 @@ function RegistrationRow({ row, onChange, onDelete }: { row: Registration; onCha
 
 type Tab = 'registrations' | 'wishes' | 'admins';
 
-function Dashboard({ user }: { user: User }) {
+function Dashboard({ me, onSignedOut }: { me: string; onSignedOut: () => void }) {
   const [tab, setTab] = useState<Tab>('registrations');
   const [rows, setRows] = useState<Registration[]>([]);
   const [wishes, setWishes] = useState<WishRow[]>([]);
@@ -218,7 +228,8 @@ function Dashboard({ user }: { user: User }) {
   const [status, setStatus] = useState<'all' | Status>('all');
   const [eventFilter, setEventFilter] = useState('all');
   const [newAdmin, setNewAdmin] = useState('');
-  const me = user.email?.toLowerCase() ?? '';
+  const [invite, setInvite] = useState<{ email: string; url: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -226,9 +237,11 @@ function Dashboard({ user }: { user: User }) {
     if (r.status === 'fulfilled') setRows(r.value);
     if (w.status === 'fulfilled') setWishes(w.value);
     if (a.status === 'fulfilled') setAdmins(a.value);
-    if ([r, w, a].some((x) => x.status === 'rejected')) setError('Some data could not be loaded. Check your connection and refresh.');
+    const failed = [r, w, a].filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+    if (failed.some((x) => errorCode(x.reason) === 'unauthenticated')) return onSignedOut();
+    if (failed.length) setError('Some data could not be loaded. Check your connection and refresh.');
     setLoading(false);
-  }, []);
+  }, [onSignedOut]);
 
   useEffect(() => {
     void load();
@@ -239,22 +252,15 @@ function Dashboard({ user }: { user: User }) {
   /* Returns an empty string on success, or a message to show beside the buttons. */
   const change = async (row: Registration, patch: { status?: Status; adminNote?: string }): Promise<string> => {
     try {
-      const synced = await reviewRegistration(row, patch);
+      await reviewRegistration(row, patch);
       setRows((list) => list.map((r) => (r.code === row.code ? { ...r, ...patch } : r)));
-      return synced ? '' : 'Saved, but the team\'s status lookup could not be updated. The dashboard shows the correct status.';
+      return '';
     } catch (err) {
-      const code = errorCode(err);
-      if (code === 'permission-denied') {
-        await refreshToken();
-        try {
-          await reviewRegistration(row, patch);
-          setRows((list) => list.map((r) => (r.code === row.code ? { ...r, ...patch } : r)));
-          return '';
-        } catch (again) {
-          return `Firebase refused the change (${errorCode(again)}). Sign out, sign in again, and retry.`;
-        }
+      if (errorCode(err) === 'unauthenticated') {
+        onSignedOut();
+        return 'Your session ended. Please sign in again.';
       }
-      return `The change could not be saved (${code}). Check your connection and retry.`;
+      return `The change could not be saved (${(err as Error).message}).`;
     }
   };
 
@@ -306,23 +312,29 @@ function Dashboard({ user }: { user: User }) {
     }
   };
 
+  const makeInvite = async (email: string) => {
+    try {
+      const url = await addAdminRequest(email);
+      setInvite({ email, url });
+      setCopied(false);
+      setAdmins(await loadAdmins());
+    } catch (err) {
+      setError(`An invite could not be created (${(err as Error).message}).`);
+    }
+  };
+
   const addAdmin = async (e: FormEvent) => {
     e.preventDefault();
     const email = newAdmin.trim().toLowerCase();
     if (!/^[^@/\s]+@[^@/\s]+\.[^@/\s]+$/.test(email)) return setError('Enter a valid email address.');
-    if (admins.some((a) => a.email === email)) return setError('That email is already an admin.');
-    try {
-      await addAdminDoc(email);
-      setNewAdmin('');
-      setAdmins((list) => [...list, { email }].sort((x, y) => x.email.localeCompare(y.email)));
-    } catch {
-      setError('That admin could not be added.');
-    }
+    if (admins.some((a) => a.email === email && a.active)) return setError('That email is already an admin.');
+    await makeInvite(email);
+    setNewAdmin('');
   };
   const removeAdmin = async (a: AdminRow) => {
     if (!window.confirm(`Remove ${a.email} from the admin list?`)) return;
     try {
-      await removeAdminDoc(a.email);
+      await removeAdminRequest(a.email);
       setAdmins((list) => list.filter((x) => x.email !== a.email));
     } catch {
       setError('That admin could not be removed.');
@@ -341,7 +353,7 @@ function Dashboard({ user }: { user: User }) {
         <button type="button" className="btn btn--ghost" onClick={() => void load()}>
           Refresh
         </button>
-        <button type="button" className="btn btn--ghost" onClick={() => auth && void signOut(auth)}>
+        <button type="button" className="btn btn--ghost" onClick={() => void signOut().finally(onSignedOut)}>
           Sign out
         </button>
       </header>
@@ -473,25 +485,58 @@ function Dashboard({ user }: { user: User }) {
           <section className="adm-card">
             <h2>Admins</h2>
             <p className="adm-muted">
-              Anyone on this list can read every registration. After you add an email, that person creates their own account
-              on this page with the same address and confirms it by email.
+              Anyone on this list can read every registration. Adding an email creates a one-time invite link, valid for
+              seven days. Send it to that person yourself; they open it and choose their password. To reset a forgotten
+              password, create a new link for the same email.
             </p>
             <ul className="adm-admins">
               {admins.map((a) => (
                 <li key={a.email}>
-                  <span>{a.email}</span>
-                  {a.email === me ? <em>You</em> : (
-                    <button type="button" className="adm-link adm-link--danger" onClick={() => removeAdmin(a)}>
-                      Remove
-                    </button>
+                  <span>
+                    {a.email}
+                    {!a.active ? <em className="adm-pending"> Invite not used yet</em> : null}
+                  </span>
+                  {a.email === me ? (
+                    <em>You</em>
+                  ) : (
+                    <span className="adm-admins__actions">
+                      <button type="button" className="adm-link" onClick={() => void makeInvite(a.email)}>
+                        New invite link
+                      </button>
+                      <button type="button" className="adm-link adm-link--danger" onClick={() => removeAdmin(a)}>
+                        Remove
+                      </button>
+                    </span>
                   )}
                 </li>
               ))}
             </ul>
+            {invite ? (
+              <div className="adm-invite" role="status">
+                <p>
+                  Invite link for <strong>{invite.email}</strong>. Send it to them privately; it works once and expires in seven days.
+                </p>
+                <input readOnly value={invite.url} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(invite.url);
+                      setCopied(true);
+                    } catch {
+                      setCopied(false);
+                    }
+                  }}
+                >
+                  {copied ? 'Copied' : 'Copy link'}
+                </button>
+              </div>
+            ) : null}
             <form className="adm-tools" onSubmit={addAdmin}>
               <input type="email" value={newAdmin} onChange={(e) => setNewAdmin(e.target.value)} placeholder="committee.member@example.com" aria-label="Email of the new admin" />
               <button type="submit" className="btn btn--primary">
-                Add admin
+                Create invite
               </button>
             </form>
           </section>
@@ -503,48 +548,11 @@ function Dashboard({ user }: { user: User }) {
 
 /* ------------------------------------------------------------------ shell */
 
-function Verify({ user, onVerified }: { user: User; onVerified: () => void }) {
-  const [note, setNote] = useState('');
-  const check = async () => {
-    await user.reload();
-    if (user.emailVerified) {
-      await user.getIdToken(true);
-      onVerified();
-    } else setNote('Not confirmed yet. Open the link in the email, then press this again.');
-  };
-  const resend = async () => {
-    try {
-      await sendEmailVerification(user);
-      setNote('A new confirmation email is on its way.');
-    } catch {
-      setNote('Please wait a minute before asking for another email.');
-    }
-  };
-  return (
-    <div className="adm-card adm-signin">
-      <h1>Confirm your email</h1>
-      <p>A confirmation link was sent to {user.email}. Open it, then come back here. Check the spam folder if it is missing.</p>
-      <button type="button" className="btn btn--primary" onClick={check}>
-        I have confirmed it
-      </button>
-      <p className="adm-note" role="status">
-        {note}
-      </p>
-      <button type="button" className="adm-link" onClick={resend}>
-        Send the email again
-      </button>
-      <button type="button" className="adm-link" onClick={() => auth && void signOut(auth)}>
-        Sign out
-      </button>
-    </div>
-  );
-}
-
 export default function Admin() {
-  const [user, setUser] = useState<User | null>(null);
+  const [me, setMe] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
-  const [verified, setVerified] = useState(false);
-  const [allowed, setAllowed] = useState<boolean | null>(null);
+  const [offline, setOffline] = useState(false);
+  const invite = new URLSearchParams(window.location.search).get('invite');
 
   useEffect(() => {
     document.title = `Admin | ${site.name} ${site.year}`;
@@ -552,65 +560,31 @@ export default function Admin() {
     robots.name = 'robots';
     robots.content = 'noindex, nofollow';
     document.head.appendChild(robots);
-    if (!auth) {
-      setChecked(true);
-      return () => robots.remove();
-    }
-    const stop = onAuthStateChanged(auth, (next) => {
-      setUser(next);
-      setVerified(Boolean(next?.emailVerified));
-      setAllowed(null);
-      setChecked(true);
-    });
-    return () => {
-      stop();
-      robots.remove();
-    };
+    currentAdmin()
+      .then(setMe)
+      .catch(() => setOffline(true))
+      .finally(() => setChecked(true));
+    return () => robots.remove();
   }, []);
 
-  const email = user?.email ?? '';
-  useEffect(() => {
-    if (!email || !verified) return;
-    let live = true;
-    void refreshToken()
-      .then(() => isAdmin(email))
-      .then((ok) => {
-        if (live) setAllowed(ok);
-      });
-    return () => {
-      live = false;
-    };
-  }, [email, verified]);
+  const signedOut = useCallback(() => setMe(null), []);
 
   let body;
-  if (!auth) {
+  if (!checked) {
+    body = <p className="adm-wait">Opening the dashboard.</p>;
+  } else if (offline && !me) {
     body = (
       <div className="adm-card adm-signin">
         <h1>{site.name} Admin</h1>
-        <p>The dashboard is not connected to a database yet. Add the Firebase settings described in the README, then redeploy.</p>
+        <p>The fest server could not be reached. Check that it is running, then refresh this page.</p>
       </div>
     );
-  } else if (!checked || (user && verified && allowed === null)) {
-    body = <p className="adm-wait">Opening the dashboard.</p>;
-  } else if (!user) {
-    body = <SignIn />;
-  } else if (!verified) {
-    body = <Verify user={user} onVerified={() => setVerified(true)} />;
-  } else if (!allowed) {
-    body = (
-      <div className="adm-card adm-signin">
-        <h1>No access</h1>
-        <p>
-          {user.email} is signed in but is not on the admin list. Ask an existing admin to add this email, then refresh this
-          page.
-        </p>
-        <button type="button" className="btn btn--primary" onClick={() => void signOut(auth!)}>
-          Sign out
-        </button>
-      </div>
-    );
+  } else if (invite && !me) {
+    body = <AcceptInvite token={invite} onSignedIn={setMe} />;
+  } else if (!me) {
+    body = <SignIn onSignedIn={setMe} />;
   } else {
-    body = <Dashboard user={user} />;
+    body = <Dashboard me={me} onSignedOut={signedOut} />;
   }
 
   return <div className="adm">{body}</div>;

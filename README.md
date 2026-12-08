@@ -13,7 +13,7 @@ npm run build    # production build in dist/
 npm run preview  # serve the production build
 ```
 
-Stack: React 19, TypeScript, Vite, plain CSS, Firebase for registration data. No animation or UI libraries.
+Stack: React 19, TypeScript, Vite, plain CSS, and a small Node.js server with SQLite for registrations. No animation or UI libraries.
 
 ## Updating content
 
@@ -40,26 +40,14 @@ Everything editable lives in **`src/data/site.ts`**: tagline, dates, events, sch
 | Add to calendar, and the live strip | Add `start` and `end` to schedule items (Indian Standard Time). Both appear only for items that have a `start`. |
 | Results and standings | `results` and `standings`. |
 | FAQ | `faqs`. |
-| Wish lanterns | Works with no setup: lanterns are kept in the visitor's own browser. Once Firebase is connected, wishes are also sent for approval and approved ones are shown to everyone. |
+| Wish lanterns | Sent to the server for approval; approved ones are shown to everyone. |
 | Sound effects | Chimes and wind follow the music toggle and its volume. |
 
 ## Registration and the admin dashboard
 
 Teams register in the Registration section of the site. The committee reviews them at `/admin`.
 
-Both use Firebase (Firestore for data, Firebase Authentication for admin sign-in). Until Firebase is connected the form shows a "not connected" notice and cannot be submitted, so nothing is ever pretended to be saved.
-
-### Connect Firebase (about ten minutes, once)
-
-1. In the [Firebase console](https://console.firebase.google.com) create a project. The free Spark plan is enough.
-2. **Build, Firestore Database, Create database.** Choose production mode and a region near your participants (for India, `asia-south1`).
-3. Open the **Rules** tab of Firestore, replace everything with the contents of `firestore.rules` from this repository, and publish.
-4. **Build, Authentication, Get started**, then enable the **Email/Password** sign-in method.
-5. In Authentication, **Settings, Authorised domains**, add the site's domain (for example `yamishta.versiert.in`).
-6. **Project settings, Your apps**, add a Web app and copy its `apiKey`, `projectId` and `appId`.
-7. Add those as environment variables in the Vercel project (see `.env.example`): `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`. Redeploy. These values are public by design. Access is controlled by the rules from step 3.
-8. Make the first admin: in Firestore create a collection named `admins` and add a document whose **Document ID is the admin's email address in lower case** (any field, for example `addedAt`).
-9. Open `/admin` on the site, choose "Create an account" with that same email, and confirm the address from the email Firebase sends. More admins can then be added from the dashboard's Admins tab.
+Both run on the fest's own server program (`server/`), which serves the website, provides the API and stores everything in a SQLite database file. There is no cloud database. Hosting steps, the first admin, backups and moving the old registrations across are in **DEPLOY.md**.
 
 ### What the committee can do at /admin
 
@@ -68,7 +56,7 @@ Both use Firebase (Firestore for data, Firebase Authentication for admin sign-in
 - Mark a registration verified or rejected, keep a private note, or delete it.
 - Export the current view as a CSV file.
 - Approve or remove wish lanterns. A wish is public only after approval.
-- Add and remove admins.
+- Invite and remove admins. An invite is a one-time link you send yourself; no email service is needed.
 
 ### What participants get
 
@@ -80,15 +68,14 @@ Registration settings (open or closed, team size, payment details shown on the f
 
 There is no online checkout. The form shows the payment details from `registration.payment`, the team pays outside the website and types the transaction reference, and an admin verifies it against the bank or UPI statement.
 
-### Testing locally with the Firebase emulators
+### Running locally
 
 ```bash
-npx firebase-tools emulators:start --only auth,firestore --project demo-yamishta
+npm run build
+npm start
 ```
 
-```bash
-VITE_FIREBASE_API_KEY=demo VITE_FIREBASE_PROJECT_ID=demo-yamishta VITE_FIREBASE_EMULATOR=1 npm run dev
-```
+For development with live reload, run `npm start` and `npm run dev` side by side; the dev server forwards `/api` to it.
 
 ## Structure
 
@@ -103,6 +90,7 @@ src/
     Hero (with Countdown), About, PaintingMap, Events, Schedule, Registration,
     RegistrationForm, Results, Venue, Sponsors, Gallery, Wishes, Faq, Contact
   admin/                  the committee dashboard at /admin (loaded only there)
+server/                   the fest server: website, API and database
   hooks/                  audio, sky, reduced motion, scroll reveal, active section
   lib/                    database access, calendar files, sound effects, wishes, time parsing
   styles/                 base (tokens), scene, chrome, sections, features
@@ -110,8 +98,7 @@ scripts/
   build-art.py            cuts every image in public/art from the painting
   build-music.py          synthesises the soundtrack
 vite.config.ts            also writes one page per event at build time
-vercel.json               routes /events/<slug> and /admin to the app
-firestore.rules           who may read and write what in the database
+DEPLOY.md                 how to host it
 ```
 
 ## Artwork

@@ -6,12 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node --disable-warning=ExperimentalWarning server/server.mjs",
+    "admin:invite": "node --disable-warning=ExperimentalWarning server/admin-invite.mjs",
+    "backup": "node --disable-warning=ExperimentalWarning server/backup.mjs",
+    "import:csv": "node --disable-warning=ExperimentalWarning server/import-csv.mjs"
   },
   "dependencies": {
     "@fontsource/shippori-mincho": "^5.3.0",
     "@fontsource/zen-kaku-gothic-new": "^5.3.1",
-    "firebase": "^13.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -22,5 +25,8 @@
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

@@ -1,65 +1,100 @@
 # Deploying YAMISHTA 2027 on a self-hosted server
 
-Notes for whoever builds and publishes this copy. The site is a static
-build: no Node server is needed at runtime.
+Notes for whoever builds and publishes this copy. Everything runs as one
+Node.js program: it serves the website and the API, and keeps its data in
+a SQLite file. There is no external database or cloud service.
 
-## Build
+## Requirements
+
+- Node.js **22.13 or later** (uses the built-in `node:sqlite`).
+- No other system packages. `npm ci` installs only build tools.
+
+## Build and run
 
 ```bash
 npm ci
 npm run build
+npm start
 ```
 
-Needs Node.js 20 or later. The output is `dist/`. Serve that folder.
+`npm run build` writes the website to `dist/`. `npm start` serves it.
 
-## Environment variables (build time)
+Environment variables for `npm start`:
 
-Set these before `npm run build`. Vite writes them into the built files.
-They are Firebase's public web settings, not secrets: what anyone can do
-with them is decided by `firestore.rules`, already published in Firebase.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3000` | Port to listen on |
+| `HOST` | `127.0.0.1` | Listen address. Keep it local; Cloudflare Tunnel connects to it |
+| `DATA_DIR` | `./data` | Folder for `yamishta.db`. **Put this outside the project folder** (for example `/home/adminaj/yamishta-data`) so a fresh copy or rebuild never touches the data |
+| `SITE_URL` | `https://yamishta.versiert.in` | Public address, used in admin invite links |
 
+No secrets are needed: nothing goes in a `.env` file.
+
+## Routing
+
+Point `yamishta.versiert.in` at `http://127.0.0.1:<PORT>`. The program
+handles everything itself, including `/api/*`, `/admin` and the
+pre-rendered `/events/<slug>` pages, so no extra web server rules are
+needed. It reads `CF-Connecting-IP` for rate limiting and
+`X-Forwarded-Proto` to mark the admin cookie Secure, both of which
+Cloudflare Tunnel sends.
+
+## Keep it running (systemd example)
+
+```ini
+[Unit]
+Description=YAMISHTA 2027
+After=network.target
+
+[Service]
+User=adminaj
+WorkingDirectory=/path/to/yamishta-2027
+Environment=PORT=3000 HOST=127.0.0.1 DATA_DIR=/home/adminaj/yamishta-data SITE_URL=https://yamishta.versiert.in
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
 ```
-VITE_FIREBASE_API_KEY=AIzaSyCLlwYuCWziDpTTGxKuRJL0Uzl-yCYvwyY
-VITE_FIREBASE_PROJECT_ID=yamishta-2027
-VITE_FIREBASE_APP_ID=1:926101177740:web:4b32236e061a9ebeb9c2a9
+
+## First admin
+
+Run on the server, with the same `DATA_DIR`:
+
+```bash
+DATA_DIR=/home/adminaj/yamishta-data npm run admin:invite -- someone@example.com
 ```
 
-Without them the site still builds and runs, but the registration form and
-`/admin` show "not connected".
+It prints a one-time link (valid seven days). Opening it lets that person
+choose a password and sign in at `/admin`. Further admins are invited from
+the dashboard's Admins tab. Running the command again for an existing
+email gives a new link, which is how a forgotten password is reset.
 
-## Routing the web server must do
+## Backups
 
-| Request | Serve |
-| --- | --- |
-| `/events/<slug>` | `dist/events/<slug>/index.html` (pre-rendered, has its own preview tags) |
-| `/admin` | `dist/index.html` |
-| anything else that is not a file | `dist/index.html` |
-
-Example for Caddy:
-
-```
-yamishta.versiert.in {
-	root * /path/to/dist
-	try_files {path} {path}/index.html /index.html
-	file_server
-	encode zstd gzip
-	@assets path /assets/*
-	header @assets Cache-Control "public, max-age=31536000, immutable"
-}
+```bash
+DATA_DIR=/home/adminaj/yamishta-data npm run backup
 ```
 
-Example for nginx: `try_files $uri $uri/index.html /index.html;`
+Writes a consistent copy to `DATA_DIR/backups/` (keeps the newest 30).
+Safe while the site is running. Suggested: daily, from cron.
 
-## After it is live at yamishta.versiert.in
+## Bringing registrations across from the old Firebase site
 
-1. In the Firebase console, **Authentication, Settings, Authorised domains**,
-   add `yamishta.versiert.in`. Without this, admin sign-in at `/admin` is refused.
-2. Check: the home page loads, `/events/event-01` opens an event, `/admin`
-   shows the sign-in card, and a test registration appears in the dashboard.
+Before the old site is deleted, an admin signs in at its `/admin`, clears
+any filters and clicks **Export CSV**. Copy that file to the server, then:
 
-## Database
+```bash
+DATA_DIR=/home/adminaj/yamishta-data npm run import:csv -- /path/to/yamishta-registrations.csv
+```
 
-Registrations, wish lanterns and admin accounts are stored in Firebase
-(project `yamishta-2027`, Firestore and Authentication). This copy keeps
-using it. Moving that data onto this server would need the data layer in
-`src/lib/backend.ts` and `src/admin/client.ts` replaced with a server API.
+Existing codes are skipped, so running it twice is harmless. Wish lanterns
+are not part of the export and start empty.
+
+## Checks after publishing
+
+- The home page loads; `/events/event-01` opens an event with its own title.
+- A test registration succeeds and shows a code.
+- The admin invite link works, the test registration appears in `/admin`,
+  and **Verify** saves.
+- Delete the test registration afterwards.

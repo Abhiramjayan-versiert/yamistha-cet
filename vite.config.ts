@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
-import { events, site } from './src/data/site';
+import { events, registration, site } from './src/data/site';
 
 const escapeHtml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -19,6 +19,9 @@ function eventPages(): Plugin {
     closeBundle() {
       const dist = join(process.cwd(), 'dist');
       const html = readFileSync(join(dist, 'index.html'), 'utf8');
+      /* the server checks registrations against these */
+      writeFileSync(join(dist, 'events.json'), JSON.stringify(events.map((e) => ({ slug: e.slug, name: e.name }))));
+      writeFileSync(join(dist, 'registration.json'), JSON.stringify({ open: registration.open, maxMembers: registration.maxMembers }));
       for (const event of events) {
         const title = escapeHtml(`${event.name} | ${site.name} ${site.year}`);
         const description = escapeHtml(`${event.summary} ${site.descriptor}, ${site.host}.`);
@@ -41,4 +44,6 @@ function eventPages(): Plugin {
 export default defineConfig({
   plugins: [react(), eventPages()],
   build: { assetsInlineLimit: 0 },
+  /* during development, run `npm start` alongside `npm run dev` */
+  server: { proxy: { '/api': 'http://127.0.0.1:3000' } },
 });

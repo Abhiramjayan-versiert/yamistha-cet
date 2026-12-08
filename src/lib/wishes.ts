@@ -3,12 +3,9 @@ import { backendReady, fetchApprovedWishes, sendWish } from './backend';
 /*
  * Wish lanterns.
  *
- * Without a database a lantern is kept only in the visitor's own
- * browser: nothing is sent anywhere and nobody else can see it.
- *
- * When the fest's database is connected (see lib/backend.ts), a new
- * wish is also sent there as unapproved. It appears for other visitors
- * only after an admin approves it in the dashboard.
+ * A lantern is kept in the visitor's own browser and also sent to the
+ * fest's server as unapproved. It appears for other visitors only after
+ * an admin approves it in the dashboard.
  */
 
 export type Wish = { id: string; text: string; mine: boolean };
