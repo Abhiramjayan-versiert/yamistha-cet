@@ -55,7 +55,7 @@ Both use Firebase (Firestore for data, Firebase Authentication for admin sign-in
 2. **Build, Firestore Database, Create database.** Choose production mode and a region near your participants (for India, `asia-south1`).
 3. Open the **Rules** tab of Firestore, replace everything with the contents of `firestore.rules` from this repository, and publish.
 4. **Build, Authentication, Get started**, then enable the **Email/Password** sign-in method.
-5. In Authentication, **Settings, Authorised domains**, add the site's domain (for example `yamishta-2027.vercel.app`).
+5. In Authentication, **Settings, Authorised domains**, add the site's domain (for example `yamishta.versiert.in`).
 6. **Project settings, Your apps**, add a Web app and copy its `apiKey`, `projectId` and `appId`.
 7. Add those as environment variables in the Vercel project (see `.env.example`): `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`. Redeploy. These values are public by design. Access is controlled by the rules from step 3.
 8. Make the first admin: in Firestore create a collection named `admins` and add a document whose **Document ID is the admin's email address in lower case** (any field, for example `addedAt`).

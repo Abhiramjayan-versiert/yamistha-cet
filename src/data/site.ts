@@ -26,7 +26,7 @@ export const site = {
    */
   startsAt: '',
   /* The public address of the website. Used for sharing links and previews. */
-  url: 'https://yamishta-2027.vercel.app',
+  url: 'https://yamishta.versiert.in',
   /*
    * Leave empty to use the built-in registration form. Set a link here
    * only if registration moves to an external form instead.
